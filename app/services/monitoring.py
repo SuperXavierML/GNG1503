@@ -1,8 +1,14 @@
 from datetime import datetime, timezone
+from hashlib import sha256
+
+from flask import current_app
+
+from app.services.notifications import send_doctor_alert_email
 
 
-INITIAL_DELAY_SECONDS = 24 * 60 * 60
+INITIAL_DELAY_SECONDS = 8 * 60 * 60
 MINIMUM_DELAY_SECONDS = 5 * 60
+SYMPTOM_DELAY_IMPACT = 0.30
 SYMPTOM_KEYS = (
     "malDeTete",
     "vertige",
@@ -15,6 +21,10 @@ SYMPTOM_KEYS = (
 )
 
 
+def _patient_log_ref(patient_id):
+    return sha256(f"patient:{patient_id}".encode("utf-8")).hexdigest()[:12]
+
+
 def parse_vitals(form):
     try:
         systolic = int(form.get("systolic", ""))
@@ -25,6 +35,14 @@ def parse_vitals(form):
     if systolic <= 0 or diastolic <= 0 or pulse <= 0:
         raise ValueError("Vital readings must be positive.")
     return systolic, diastolic, pulse
+
+
+def has_invalid_vital_relationship(systolic, diastolic):
+    return (
+        systolic < diastolic
+        or systolic >= 210
+        or diastolic > 170
+    )
 
 
 def parse_symptoms(form):
@@ -60,7 +78,7 @@ def _next_delay(database, patient_id, grade, symptom_total, exclude_id=None):
     if grade == 3:
         return MINIMUM_DELAY_SECONDS
 
-    points = 0.5 * symptom_total
+    points = 0.5 * symptom_total * SYMPTOM_DELAY_IMPACT
     if grade == 2:
         factor = min(1, 0.7 + 0.05 * points)
         return max(
@@ -142,6 +160,12 @@ def _update_measurement_alert(
 
 def record_measurement(database, patient, systolic, diastolic, pulse, symptoms):
     symptom_total = sum(symptoms.values())
+    patient_ref = _patient_log_ref(patient["id"])
+    current_app.logger.info(
+        "Measurement stage=record_start patient_ref=%s symptom_total=%s",
+        patient_ref,
+        symptom_total,
+    )
     with database:
         database.execute("BEGIN IMMEDIATE")
         latest = database.execute(
@@ -158,7 +182,8 @@ def record_measurement(database, patient, systolic, diastolic, pulse, symptoms):
         grade = classify_grade(systolic, diastolic, patient, symptom_total)
         status = (
             "pending_confirmation"
-            if (latest["grade"] if latest is not None else 0) != grade
+            if has_invalid_vital_relationship(systolic, diastolic)
+            or (latest["grade"] if latest is not None else 0) != grade
             else "recorded"
         )
         delay = _next_delay(database, patient["id"], grade, symptom_total)
@@ -197,6 +222,32 @@ def record_measurement(database, patient, systolic, diastolic, pulse, symptoms):
             grade,
             measured_at,
         )
+        current_app.logger.info(
+            "Measurement stage=transaction_committed_pending patient_ref=%s "
+            "measurement_id=%s grade=%s status=%s delay_seconds=%s",
+            patient_ref,
+            measurement_id,
+            grade,
+            status,
+            delay,
+        )
+        database.execute(
+            """
+            UPDATE patient_profiles
+            SET inactivity_email_at = NULL,
+                measurement_due_email_at = NULL
+            WHERE id = ?
+            """,
+            (patient["id"],),
+        )
+    if grade > 0:
+        current_app.logger.info(
+            "Measurement stage=alert_dispatch patient_ref=%s measurement_id=%s "
+            "grade=%s result=deferred_until_confirmation",
+            patient_ref,
+            measurement_id,
+            grade,
+        )
     return {
         "id": measurement_id,
         "grade": grade,
@@ -204,6 +255,10 @@ def record_measurement(database, patient, systolic, diastolic, pulse, symptoms):
         "next_delay_seconds": delay,
         "pulse_pressure": systolic - diastolic,
         "symptom_total": symptom_total,
+        "invalid_reading": has_invalid_vital_relationship(
+            systolic,
+            diastolic,
+        ),
     }
 
 
@@ -214,7 +269,8 @@ def record_confirmation(
         database.execute("BEGIN IMMEDIATE")
         measurement = database.execute(
             """
-            SELECT id, measured_at, grade, status
+            SELECT id, measured_at, grade, status,
+                   confirmation_count, confirmation_grade, next_delay_seconds
             FROM measurements
             WHERE id = ? AND patient_profile_id = ?
             """,
@@ -231,25 +287,73 @@ def record_confirmation(
             (measurement_id,),
         ).fetchone()[0]
         grade = classify_grade(systolic, diastolic, patient, symptom_total)
-        delay = _next_delay(
-            database,
-            patient["id"],
-            grade,
-            symptom_total,
-            exclude_id=measurement_id,
-        )
         measured_at = _timestamp()
-        updated = database.execute(
-            """
-            UPDATE measurements
-            SET grade = ?, status = 'recorded', next_delay_seconds = ?
-            WHERE id = ? AND patient_profile_id = ?
-              AND status = 'pending_confirmation'
-            """,
-            (grade, delay, measurement_id, patient["id"]),
-        )
+        invalid = has_invalid_vital_relationship(systolic, diastolic)
+        previous_confirmation_grade = measurement["confirmation_grade"]
+        confirmation_count = measurement["confirmation_count"]
+
+        if invalid:
+            should_finalize = False
+        else:
+            should_finalize = (
+                grade == measurement["grade"]
+                or (
+                    previous_confirmation_grade is not None
+                    and grade == previous_confirmation_grade
+                )
+            )
+
+        if should_finalize:
+            delay = _next_delay(
+                database,
+                patient["id"],
+                grade,
+                symptom_total,
+                exclude_id=measurement_id,
+            )
+            updated = database.execute(
+                """
+                UPDATE measurements
+                SET grade = ?, status = 'recorded', next_delay_seconds = ?,
+                    confirmation_count = confirmation_count + 1,
+                    confirmation_grade = ?
+                WHERE id = ? AND patient_profile_id = ?
+                  AND status = 'pending_confirmation'
+                """,
+                (grade, delay, grade, measurement_id, patient["id"]),
+            )
+        else:
+            delay = measurement["next_delay_seconds"]
+            if invalid:
+                updated = database.execute(
+                    """
+                    UPDATE measurements
+                    SET confirmation_count = confirmation_count + 1
+                    WHERE id = ? AND patient_profile_id = ?
+                      AND status = 'pending_confirmation'
+                    """,
+                    (measurement_id, patient["id"]),
+                )
+            else:
+                updated = database.execute(
+                    """
+                    UPDATE measurements
+                    SET confirmation_count = confirmation_count + 1,
+                        confirmation_grade = ?
+                    WHERE id = ? AND patient_profile_id = ?
+                      AND status = 'pending_confirmation'
+                    """,
+                    (grade, measurement_id, patient["id"]),
+                )
         if updated.rowcount != 1:
             raise LookupError("Pending measurement not found.")
+        database.execute(
+            """
+            DELETE FROM vital_readings
+            WHERE measurement_id = ? AND reading_kind = 'confirmation'
+            """,
+            (measurement_id,),
+        )
         database.execute(
             """
             INSERT INTO vital_readings
@@ -258,19 +362,56 @@ def record_confirmation(
             """,
             (measurement_id, systolic, diastolic, pulse, measured_at),
         )
-        _update_measurement_alert(
-            database,
+        if should_finalize:
+            _update_measurement_alert(
+                database,
+                patient["id"],
+                measurement_id,
+                grade,
+                measured_at,
+                confirmed=True,
+            )
+            database.execute(
+                """
+                UPDATE patient_profiles
+                SET inactivity_email_at = NULL,
+                    measurement_due_email_at = NULL
+                WHERE id = ?
+                """,
+                (patient["id"],),
+            )
+            should_notify = grade > 0 or database.execute(
+                "SELECT 1 FROM alerts WHERE measurement_id = ?",
+                (measurement_id,),
+            ).fetchone() is not None
+    if should_finalize and should_notify:
+        current_app.logger.info(
+            "Measurement stage=confirmation_alert_dispatch patient_ref=%s "
+            "measurement_id=%s grade=%s result=calling_doctor_notification",
             patient["id"],
             measurement_id,
             grade,
-            measured_at,
-            confirmed=True,
+        )
+        alert_sent = send_doctor_alert_email(
+            database,
+            patient["id"],
+            grade,
+            systolic,
+            diastolic,
+        )
+        current_app.logger.info(
+            "Measurement stage=confirmation_alert_dispatch patient_ref=%s "
+            "measurement_id=%s result=%s",
+            patient["id"],
+            measurement_id,
+            "accepted" if alert_sent else "not_accepted",
         )
     return {
         "id": measurement_id,
         "grade": grade,
-        "status": "recorded",
+        "status": "recorded" if should_finalize else "pending_confirmation",
         "next_delay_seconds": delay,
         "pulse_pressure": systolic - diastolic,
         "symptom_total": symptom_total,
+        "invalid_reading": invalid,
     }

@@ -5,7 +5,7 @@ from threading import Lock
 from flask import current_app, g
 
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 8
 
 
 def get_db():
@@ -106,5 +106,140 @@ def initialize_database(app):
                 COMMIT;
                 """
             )
+            version = 4
+        if version == 4:
+            connection.execute("BEGIN IMMEDIATE")
+            tables = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+
+            def table_columns(table_name):
+                if table_name not in tables:
+                    return set()
+                return {
+                    row[1]
+                    for row in connection.execute(
+                        f"PRAGMA table_info({table_name})"
+                    )
+                }
+
+            if "users" in tables:
+                user_columns = table_columns("users")
+                additions = (
+                    (
+                        "patient_due_alert_enabled",
+                        "INTEGER NOT NULL DEFAULT 1 "
+                        "CHECK (patient_due_alert_enabled IN (0, 1))",
+                    ),
+                    (
+                        "doctor_alert_email_enabled",
+                        "INTEGER NOT NULL DEFAULT 1 "
+                        "CHECK (doctor_alert_email_enabled IN (0, 1))",
+                    ),
+                    (
+                        "doctor_inactivity_email_enabled",
+                        "INTEGER NOT NULL DEFAULT 1 "
+                        "CHECK (doctor_inactivity_email_enabled IN (0, 1))",
+                    ),
+                    (
+                        "hide_analysis_tables",
+                        "INTEGER NOT NULL DEFAULT 0 "
+                        "CHECK (hide_analysis_tables IN (0, 1))",
+                    ),
+                )
+                for column, definition in additions:
+                    if column not in user_columns:
+                        connection.execute(
+                            f"ALTER TABLE users ADD COLUMN {column} {definition}"
+                        )
+
+            if "patient_profiles" in tables:
+                if "inactivity_email_at" not in table_columns("patient_profiles"):
+                    connection.execute(
+                        "ALTER TABLE patient_profiles "
+                        "ADD COLUMN inactivity_email_at TEXT"
+                    )
+
+            if "measurements" in tables:
+                measurement_columns = table_columns("measurements")
+                if "confirmation_count" not in measurement_columns:
+                    connection.execute(
+                        "ALTER TABLE measurements "
+                        "ADD COLUMN confirmation_count INTEGER NOT NULL DEFAULT 0"
+                    )
+                if "confirmation_grade" not in measurement_columns:
+                    connection.execute(
+                        "ALTER TABLE measurements "
+                        "ADD COLUMN confirmation_grade INTEGER "
+                        "CHECK (confirmation_grade BETWEEN 0 AND 3)"
+                    )
+
+            connection.execute("PRAGMA user_version = 5")
+            connection.execute("COMMIT")
+            version = 5
+        if version == 5:
+            with connection:
+                connection.execute("BEGIN IMMEDIATE")
+                columns = {row[1] for row in connection.execute("PRAGMA table_info(users)")}
+                if columns and "notification_email" not in columns:
+                    connection.execute("ALTER TABLE users ADD COLUMN notification_email TEXT")
+                connection.execute("PRAGMA user_version = 6")
+            version = 6
+        if version == 6:
+            with connection:
+                connection.execute("BEGIN IMMEDIATE")
+                tables = {
+                    row[0]
+                    for row in connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type = 'table'"
+                    )
+                }
+                if "patient_profiles" in tables:
+                    profile_columns = {
+                        row[1]
+                        for row in connection.execute("PRAGMA table_info(patient_profiles)")
+                    }
+                    if "initial_delay_seconds" in profile_columns:
+                        connection.execute(
+                            "UPDATE patient_profiles SET initial_delay_seconds = 28800 "
+                            "WHERE initial_delay_seconds = 86400"
+                        )
+                if "measurements" in tables:
+                    measurement_columns = {
+                        row[1]
+                        for row in connection.execute("PRAGMA table_info(measurements)")
+                    }
+                    if "next_delay_seconds" in measurement_columns:
+                        connection.execute(
+                            "UPDATE measurements SET next_delay_seconds = 28800 "
+                            "WHERE next_delay_seconds = 86400"
+                        )
+                connection.execute("PRAGMA user_version = 7")
+            version = 7
+        if version == 7:
+            with connection:
+                connection.execute("BEGIN IMMEDIATE")
+                tables = {
+                    row[0]
+                    for row in connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type = 'table'"
+                    )
+                }
+                if "patient_profiles" in tables:
+                    columns = {
+                        row[1]
+                        for row in connection.execute(
+                            "PRAGMA table_info(patient_profiles)"
+                        )
+                    }
+                    if "measurement_due_email_at" not in columns:
+                        connection.execute(
+                            "ALTER TABLE patient_profiles "
+                            "ADD COLUMN measurement_due_email_at TEXT"
+                        )
+                connection.execute("PRAGMA user_version = 8")
     finally:
         connection.close()

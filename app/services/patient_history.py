@@ -9,11 +9,17 @@ TIMEFRAMES = {
     "week": "-7 days",
     "two_weeks": "-14 days",
     "thirty_days": "-30 days",
+    "two_months": "-60 days",
+    "three_months": "-90 days",
+    "six_months": "-180 days",
 }
 PREVIOUS_TIMEFRAMES = {
     "week": ("-14 days", "-7 days"),
     "two_weeks": ("-28 days", "-14 days"),
     "thirty_days": ("-60 days", "-30 days"),
+    "two_months": ("-120 days", "-60 days"),
+    "three_months": ("-180 days", "-90 days"),
+    "six_months": ("-360 days", "-180 days"),
 }
 MEASUREMENT_FIELDS = ("systolic", "diastolic", "pulse")
 

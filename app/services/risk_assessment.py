@@ -3,7 +3,7 @@ import math
 from decimal import Decimal
 
 
-INITIAL_DELAY_SECONDS = 24 * 60 * 60
+INITIAL_DELAY_SECONDS = 8 * 60 * 60
 QUESTIONNAIRE_VERSION = "sphm-risk-v1"
 
 

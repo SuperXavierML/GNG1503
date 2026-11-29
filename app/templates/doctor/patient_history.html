@@ -62,28 +62,13 @@
     <p class="alert alert-warning">{{ t('legacy_assessment_unavailable') }}</p>
   {% endif %}
 
-  <form class="row g-2 align-items-end mb-4" method="get">
-    <div class="col-sm-4 col-md-3">
-      <label class="form-label" for="range">{{ t('timeframe') }}</label>
-      <select class="form-select" id="range" name="range">
-        {% for key, label_key in [('week', 'week'), ('two_weeks', 'two_weeks'), ('thirty_days', 'thirty_days')] %}
-          <option value="{{ key }}" {{ 'selected' if timeframe == key else '' }}>{{ t(label_key) }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="col-auto">
-      <button class="btn btn-outline-primary" type="submit">{{ t('confirm') }}</button>
-    </div>
-  </form>
+  <nav class="analysis-ranges mb-4" aria-label="{{ t('timeframe') }}">
+    {% for key, label_key in [('week', 'week'), ('two_weeks', 'two_weeks'), ('thirty_days', 'thirty_days'), ('two_months', 'two_months'), ('three_months', 'three_months'), ('six_months', 'six_months')] %}
+      <a class="btn {{ 'btn-primary' if timeframe == key else 'btn-outline-primary' }}" href="{{ url_for('doctor.patient_history', patient_id=patient['id'], range=key) }}" {{ 'aria-current=page' if timeframe == key else '' }}>{{ t(label_key) }}</a>
+    {% endfor %}
+  </nav>
 
   <h2 class="h3">{{ t('measurements') }}</h2>
-  <p class="text-muted">{{ t('population_sd_note') }}</p>
-  {% if history.measurements %}
-    {{ statistics_table(history, t) }}
-  {% else %}
-    <p>{{ t('no_measurements') }}</p>
-  {% endif %}
-
   <div class="row g-4 mb-5">
     <div class="col-12">
       <article class="role-card chart-panel p-3">
@@ -112,6 +97,16 @@
       </article>
     </div>
   </div>
+
+  <section class="mb-5">
+    <h2 class="h3">{{ t('statistics') }}</h2>
+    <p class="text-muted">{{ t('population_sd_note') }}</p>
+    {% if history.measurements %}
+      {{ statistics_table(history, t) }}
+    {% else %}
+      <p>{{ t('no_measurements') }}</p>
+    {% endif %}
+  </section>
 
   <section class="mb-5">
     <h2 class="h3">{{ t('compare') }}</h2>

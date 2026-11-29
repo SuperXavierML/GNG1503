@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from flask import (
     Blueprint,
     abort,
+    current_app,
     flash,
     make_response,
     redirect,
@@ -105,6 +106,12 @@ def dashboard():
         patient=profile,
         account_display_name=session.get("display_name", profile["display_name"]),
         latest=latest,
+        due_alert_enabled=bool(
+            get_db().execute(
+                "SELECT patient_due_alert_enabled FROM users WHERE id = ?",
+                (session["user_id"],),
+            ).fetchone()["patient_due_alert_enabled"]
+        ),
         next_due_at=None if latest and latest["status"] == "pending_confirmation"
         else _next_due_at(profile, latest),
     )
@@ -123,6 +130,7 @@ def new_measurement():
         )
 
     if request.method == "POST":
+        current_app.logger.info("Patient route stage=measurement_post result=received")
         form_values = request.form.to_dict()
         try:
             systolic, diastolic, pulse = parse_vitals(request.form)
@@ -131,10 +139,22 @@ def new_measurement():
                 database, profile, systolic, diastolic, pulse, symptoms
             )
         except ValueError:
+            current_app.logger.warning(
+                "Patient route stage=measurement_post result=rejected reason=invalid_input"
+            )
             flash("measurement_invalid", "error")
         else:
+            current_app.logger.info(
+                "Patient route stage=measurement_post result=processed grade=%s "
+                "status=%s measurement_id=%s",
+                result["grade"],
+                result["status"],
+                result["id"],
+            )
             if result["symptom_total"] == 5:
                 flash("symptom_boundary_review", "warning")
+            elif result["invalid_reading"]:
+                flash("confirmation_values_incorrect", "error")
             elif result["status"] == "pending_confirmation":
                 flash("measurement_confirmation_required")
             else:
@@ -167,6 +187,7 @@ def confirm_measurement(measurement_id):
     measurement = get_owned_measurement(database, profile["id"], measurement_id)
     if measurement is None or measurement["status"] != "pending_confirmation":
         abort(404)
+    confirmation_error = None
 
     if request.method == "POST":
         try:
@@ -175,19 +196,30 @@ def confirm_measurement(measurement_id):
                 database, profile, measurement_id, systolic, diastolic, pulse
             )
         except ValueError:
-            flash("measurement_invalid", "error")
+            confirmation_error = "measurement_invalid"
         except LookupError:
             abort(404)
         else:
-            if result["symptom_total"] == 5:
-                flash("symptom_boundary_review", "warning")
-            flash("measurement_saved")
-            return redirect(url_for("patient.dashboard"))
+            if result["status"] == "pending_confirmation":
+                if result["invalid_reading"]:
+                    confirmation_error = "confirmation_values_incorrect"
+                else:
+                    flash("measurement_confirmation_required", "warning")
+                    return redirect(
+                        url_for(
+                            "patient.confirm_measurement",
+                            measurement_id=measurement_id,
+                        )
+                    )
+            else:
+                flash("measurement_saved")
+                return redirect(url_for("patient.dashboard"))
 
     return render_template(
         "patient/confirmation.html",
         measurement=measurement,
         patient=profile,
+        confirmation_error=confirmation_error,
     )
 
 
@@ -233,6 +265,12 @@ def analysis():
         analysis=analysis_data,
         all_measurements=get_measurement_log(get_db(), profile),
         timeframe=timeframe,
+        hide_analysis_tables=bool(
+            get_db().execute(
+                "SELECT hide_analysis_tables FROM users WHERE id = ?",
+                (session["user_id"],),
+            ).fetchone()["hide_analysis_tables"]
+        ),
     )
 
 
@@ -268,6 +306,8 @@ def settings():
         language = request.form.get("language")
         theme = request.form.get("theme")
         display_name = request.form.get("display_name")
+        due_alert_enabled = 1 if request.form.get("patient_due_alert_enabled") == "1" else 0
+        hide_analysis_tables = 1 if request.form.get("hide_analysis_tables") == "1" else 0
         if (
             language not in ("en", "fr")
             or theme not in ("light", "dark")
@@ -277,24 +317,42 @@ def settings():
             display_name = display_name.strip()
             if not display_name or len(display_name) > 100:
                 abort(400)
+        notification_email = request.form.get("notification_email")
+        if notification_email is not None:
+            notification_email = notification_email.strip()
+            if notification_email and (
+                len(notification_email) > 254
+                or notification_email.count("@") != 1
+                or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in notification_email)
+                or not all(notification_email.split("@"))
+            ):
+                flash("email_required")
+                return redirect(url_for("patient.settings"))
         database = get_db()
         if display_name is None:
             database.execute(
                 """
                 UPDATE users
-                SET preferred_language = ?, theme_preference = ?
+                SET preferred_language = ?, theme_preference = ?,
+                    patient_due_alert_enabled = ?, hide_analysis_tables = ?
                 WHERE id = ? AND role = 'patient'
                 """,
-                (language, theme, session["user_id"]),
+                (language, theme, due_alert_enabled, hide_analysis_tables, session["user_id"]),
             )
         else:
             database.execute(
                 """
                 UPDATE users
-                SET preferred_language = ?, theme_preference = ?, display_name = ?
+                SET preferred_language = ?, theme_preference = ?, display_name = ?,
+                    patient_due_alert_enabled = ?, hide_analysis_tables = ?
                 WHERE id = ? AND role = 'patient'
                 """,
-                (language, theme, display_name, session["user_id"]),
+                (language, theme, display_name, due_alert_enabled, hide_analysis_tables, session["user_id"]),
+            )
+        if notification_email is not None:
+            database.execute(
+                "UPDATE users SET notification_email = ? WHERE id = ? AND role = ?",
+                (notification_email or None, session["user_id"], "patient"),
             )
         database.commit()
         session["language"] = language
@@ -306,7 +364,8 @@ def settings():
 
     preferences = get_db().execute(
         """
-        SELECT preferred_language, theme_preference,
+        SELECT preferred_language, theme_preference, email, notification_email,
+               patient_due_alert_enabled, hide_analysis_tables,
                COALESCE(NULLIF(display_name, ''), substr(email, 1, instr(email, '@') - 1))
                    AS display_name
         FROM users WHERE id = ? AND role = 'patient'

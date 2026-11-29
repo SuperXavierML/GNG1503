@@ -529,8 +529,11 @@ body[data-theme="dark"] .public-language-form .form-select {
 @media (max-width: 575.98px) {
   .bottom-navigation-items {
     display: flex;
-    overflow-x: auto;
-    justify-content: flex-start;
+    justify-content: center;
+    max-width: 32rem;
+    margin-right: auto;
+    margin-left: auto;
+    overflow-x: hidden;
   }
 
   .bottom-navigation-link {

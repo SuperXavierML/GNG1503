@@ -319,3 +319,213 @@ Generated/non-source files
 - __pycache__/ and app/**/__pycache__/ contain Python bytecode cache files.
 - app/static/icon assets are local SVG files; no JavaScript package manifest or Node.js build
   system is present.
+
+
+4. REQUEST FLOW, BUSINESS LOGIC, AND DATA PROTECTION
+
+ROUTING SYSTEM
+--------------
+Flask receives an HTTP request and matches its path and method to a route registered by the
+application. Each route decorator maps a URL pattern and allowed methods such as GET or POST
+to a Python view function. The application factory in app/__init__.py registers these
+blueprints:
+
+- main: the public home page at /.
+- auth: registration, login, and logout under /auth.
+- doctor: the doctor dashboard, patients, messages, settings, and patient-specific actions
+  under /doctor.
+- patient: the linked patient's dashboard, measurements, analysis, messages, and settings
+  under /patient.
+- patient_link: the public patient invite-linking page at /link.
+
+Dynamic URL segments such as /doctor/patients/<patient_id> pass a record ID to the view.
+Query parameters carry filters such as a search term or graph timeframe; submitted forms
+provide POST data. A route typically validates input, invokes a repository or service
+function, and then renders a Jinja template, returns a download, or redirects to another
+route. url_for() generates route URLs by endpoint name so templates and redirects generally
+do not need to hard-code paths.
+
+Shared request behavior includes protect_csrf(), which rejects POST requests without a valid
+session CSRF token, and the patient blueprint's before-request hook, which redirects patients
+to the required confirmation page if their latest measurement is awaiting confirmation.
+Role decorators run before protected doctor and patient views.
+
+BUSINESS LOGIC
+--------------
+- Measurement validation: parse_vitals() accepts whole-number systolic, diastolic, and pulse
+  values and rejects missing, non-numeric, or non-positive values. parse_symptoms() requires
+  all eight symptom intensities and checks that each is from 0 to 5.
+- Health grade: classify_grade() assigns Grade 3 for systolic pressure at least 180 or
+  diastolic pressure at least 110; Grade 2 for at least 160 or 100 respectively; and Grade 1
+  for reaching the patient's configured threshold, pulse pressure outside 20-60 mmHg, or a
+  total symptom score above 8. Otherwise it returns Grade 0. Thresholds come from the
+  patient's risk assessment and may be overridden by the doctor.
+- Confirmation and persistence: record_measurement() stores the initial reading, symptoms,
+  grade, and next-delay value in a database transaction. A grade change relative to the prior
+  reading (the first reading is compared with Grade 0) puts the new measurement into
+  pending-confirmation status. record_confirmation() validates the pending measurement,
+  stores the second vital reading, recalculates its grade, and finalizes it.
+- Follow-up delay: monitoring.py varies the next reading delay according to grade, symptoms,
+  and previous normal readings. Grade 3 uses a five-minute minimum delay; after two prior
+  normal recorded measurements, a normal reading returns to the 24-hour initial interval.
+- Alerts: a measurement with a recorded grade above 0 creates an alert linked to the patient
+  profile and measurement. If the measurement already has an alert, confirmation updates that
+  alert rather than creating a duplicate. Doctors see unacknowledged alerts, ordered by
+  severity and then oldest first, and can acknowledge them.
+- Statistics: get_patient_analysis() selects readings within the chosen period and calculates
+  mean, minimum, maximum, population standard deviation, standard deviation as a percentage of
+  the mean, and mean change from the preceding period of the same length. Missing values remain
+  unavailable instead of being treated as zero.
+- Risk assessment: risk_assessment.py validates questionnaire answers, calculates BMI and
+  risk factors, selects profile thresholds, and stores the assessment and its answers.
+
+These are the application's implemented monitoring rules, not a medical diagnosis or a
+substitute for instructions from a qualified health professional.
+
+
+5. AUTHENTICATION, AUTHORIZATION, SESSIONS, AND PRIVACY
+
+AUTHENTICATION AND PASSWORD STORAGE
+-----------------------------------
+- Doctor registration creates a doctor user after validating the email and requiring at least
+  eight password characters. A patient account is created when the patient redeems a valid
+  doctor-issued invite.
+- Both flows use Werkzeug's generate_password_hash() before storing credentials in
+  users.password_hash. The submitted plaintext password is not stored. At login,
+  check_password_hash() compares the supplied password with the stored hash.
+- Patient invite codes are generated randomly, are valid for seven days, and are stored as
+  SHA-256 hashes. The plain code is shown to the doctor for sharing and is consumed once when
+  redeemed.
+
+AUTHORIZATION AND DATA OWNERSHIP
+--------------------------------
+Authentication establishes who is signed in; authorization decides which role and records
+that user may access.
+
+- doctor_required permits only sessions whose signed-in role is doctor. patient_required
+  permits only sessions whose role is patient. A missing or mismatched role is redirected to
+  the login page.
+- Role checks are supplemented by record ownership checks. Doctor repository queries include
+  both the requested patient-profile ID and the current doctor's user ID. Patient queries find
+  the profile linked to the current patient user ID, and measurement lookups include that
+  profile ID. Missing or foreign-owned records return 404 rather than exposing their contents.
+- Alert acknowledgement and doctor-note creation are scoped to the current doctor and the
+  doctor's patient profile. Message routes likewise verify the doctor's profile ownership or
+  use the logged-in patient's linked profile.
+- Most SQL values are passed as bound parameters, not interpolated into SQL text.
+- POST requests are protected by a random CSRF token stored in the session and compared with
+  secrets.compare_digest(). This helps prevent another site from causing a logged-in browser
+  to submit an unwanted form; it is separate from the role and ownership checks.
+
+Patient measurements are attached to a patient_profiles record rather than directly to a user
+row. The profile's doctor_id identifies the responsible doctor. Before linking, patient_user_id
+is empty; after a valid invite is redeemed, it references the patient's user account. Thus
+doctor and patient access to the clinical record is mediated by that profile relationship.
+The unique constraint on patient_user_id prevents one patient account from being linked to
+multiple profiles.
+
+SESSION MANAGEMENT
+------------------
+After successful login or invite redemption, establish_user_session() clears the old session
+and stores the user's ID, role, display name, language, and theme. Subsequent requests carry
+Flask's session cookie; Flask verifies the cookie signature and makes those values available to
+the route decorators and views. The session data is signed, not encrypted, so it must not be
+used to hold passwords or confidential clinical records. Clinical data remains in SQLite.
+
+The application does not configure a server-side session store or mark sessions permanent.
+Under Flask's defaults, this is a signed browser-session cookie. Login clears prior session
+values before setting the new identity, and the POST logout route calls session.clear() to
+terminate the login session in that browser.
+
+SECRET_KEY can be supplied through the SECRET_KEY environment variable. If it is not supplied,
+create_app() generates a random key at startup. That fallback is useful for development but
+invalidates existing cookies after a restart and is unsuitable for a multi-worker production
+deployment; deployment should provide a strong, private, persistent key. Secure-cookie
+deployment settings are not explicitly configured in this project.
+
+PRIVACY LIMITS AND TRANSPORT SECURITY
+------------------------------------
+The role checks, ownership-scoped queries, bound SQL parameters, CSRF checks, hashed passwords,
+and hashed invite codes are application-level protections. They reduce unauthorized access
+through the implemented routes, but they do not encrypt the database or provide a complete
+production security program.
+
+HTTPS is not enabled or enforced by the application code. run.py starts Flask's development
+server with debug=True and host 0.0.0.0; it does not configure TLS certificates. If deployed
+over plain HTTP, browser/server traffic, including login and session cookies, is not protected
+in transit. A real deployment must disable debug mode and use HTTPS, normally through a
+properly configured TLS reverse proxy or hosting platform. It should also enable secure
+session-cookie settings (including Secure and an appropriate SameSite policy) and review
+production host and proxy settings.
+
+
+6. DATABASE TABLES, RELATIONSHIPS, AND BACKUPS
+
+MAIN TABLES AND STORED INFORMATION
+----------------------------------
+- users: one row per doctor or patient account; stores unique case-insensitive email,
+  display name, password hash, role, preferred language, theme, and account creation time.
+- patient_profiles: the clinical patient record; stores its doctor owner, optional linked
+  patient user, clinical display name, link/assessment status, risk score, pressure thresholds,
+  measurement interval, and timestamps.
+- patient_invites: patient-linking invitations; stores the patient profile, issuing doctor,
+  invite-code hash, issue/expiry times, and whether/when the code was consumed.
+- risk_assessments: each risk questionnaire assessment; stores the patient profile,
+  questionnaire version, risk score, thresholds, and assessment time.
+- risk_answers: individual answers belonging to a risk assessment; stores a question key and
+  serialized answer value.
+- measurements: one monitoring event; stores its patient profile, time, calculated grade,
+  status (recorded, awaiting confirmation, or discarded), and next-delay value.
+- vital_readings: the initial or confirmation blood-pressure and pulse values for a measurement,
+  along with reading kind and time.
+- symptom_entries: one symptom's intensity for a measurement; stores the symptom key and
+  validated 0-5 intensity.
+- alerts: a notification for a patient profile, optionally linked to a measurement; stores
+  grade, reason, creation time, and acknowledgement time.
+- doctor_notes: a doctor's note attached to a patient profile; stores the doctor user,
+  non-empty note text, and note time.
+- messages: a conversation message attached to a patient profile; stores the sender user,
+  non-empty body, sent time, and optional read time. The recipient is inferred from the
+  profile's doctor/patient relationship rather than stored as a separate user ID.
+
+RELATIONSHIPS BETWEEN TABLES
+---------------------------
+- A doctor is a users row with role='doctor'. patient_profiles.doctor_id references that row;
+  one doctor can own many patient profiles.
+- A linked patient is a users row with role='patient'. patient_profiles.patient_user_id
+  references that row and is unique. It may be NULL until the patient redeems an invitation.
+- patient_invites, risk_assessments, measurements, alerts, doctor_notes, and messages each
+  reference a patient_profiles row.
+- risk_answers references one risk_assessments row.
+- vital_readings and symptom_entries reference one measurements row. One measurement can have
+  an initial and a confirmation vital reading, and multiple symptom entries.
+- An alert can optionally reference a measurement. A doctor note references both its patient
+  profile and its author in users. A message references both its patient profile and its sender
+  in users.
+- Foreign keys and uniqueness/check constraints in schema.sql restrict invalid references,
+  duplicate readings/answers, unsupported roles/statuses, and out-of-range values. The
+  application enables SQLite foreign-key enforcement on its connections.
+
+HOW USERS RELATE TO MEASUREMENTS, MESSAGES, AND NOTES
+-----------------------------------------------------
+Measurements and symptoms do not store a separate patient user ID. They reference a profile
+and measurement, respectively; the profile in turn connects the clinical record to its doctor
+and, when linked, its patient account. Messages reference the conversation's profile and the
+sender's user row. The doctor's recipient relationship is the profile's doctor_id; the
+patient's is its patient_user_id. Notes reference the profile and the doctor who wrote them.
+This keeps ownership checks centered on the patient profile shared by the care team.
+
+BACKUPS AND DATABASE ACCESS
+---------------------------
+SQLite stores data in a file, by default instance/hypertension.sqlite3, or at the path supplied
+through DATABASE_PATH. There is no automated backup, restore, database encryption-at-rest, or
+database-user/role management implemented in this program. SQLite file access is controlled
+primarily by the operating system and the permissions of the account running the application;
+anyone who can read or copy the database file may be able to access its contents outside the
+application's route checks.
+
+For real patient information, restrict the database file and its directory to the application
+service account, keep backups in access-controlled encrypted storage, define a regular backup
+and retention schedule, and test that backups can be restored. Do not place the database or
+backups in a public/static directory or commit them to source control. These operational
+protections must be provided outside the current proof-of-concept code.

@@ -16,6 +16,7 @@ from app.routes.main import main
 from app.routes.patient import patient
 from app.routes.patient_link import patient_link
 from app.security import get_csrf_token, protect_csrf
+from app.services.notifications import start_notification_scheduler
 from app.translations import translate
 
 
@@ -41,6 +42,7 @@ def create_app(test_config=None):
     app.register_blueprint(patient)
     app.register_blueprint(patient_link)
     app.before_request(protect_csrf)
+    start_notification_scheduler(app)
 
     @app.context_processor
     def inject_template_helpers():

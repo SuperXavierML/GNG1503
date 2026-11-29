@@ -9,10 +9,43 @@
     return;
   }
 
+  const alertEnabled = timer.dataset.alertEnabled === "1";
+  const banner = document.getElementById("due-alert-banner");
+  let fiveMinuteAlertShown = false;
+  let deadlineReachedLogged = false;
+
+  console.info("[SPHM] measurement deadline timer initialized", {
+    alertEnabled,
+    dueAt: new Date(dueAt).toISOString(),
+    delivery: "website_banner_and_patient_email",
+  });
+
+  const showFiveMinuteAlert = () => {
+    if (!alertEnabled || fiveMinuteAlertShown) {
+      return;
+    }
+    fiveMinuteAlertShown = true;
+    console.info("[SPHM] five-minute measurement deadline website message shown");
+    if (banner) {
+      banner.textContent = timer.dataset.alertLabel;
+      banner.classList.remove("d-none");
+    }
+  };
+
   const update = () => {
     const remaining = Math.max(0, dueAt - Date.now());
+    if (remaining <= 5 * 60 * 1000 && remaining > 0) {
+      showFiveMinuteAlert();
+    }
     if (remaining === 0) {
+      if (!deadlineReachedLogged) {
+        deadlineReachedLogged = true;
+        console.info("[SPHM] measurement deadline reached");
+      }
       timer.textContent = timer.dataset.dueLabel;
+      if (banner) {
+        banner.classList.add("d-none");
+      }
       return;
     }
     const totalSeconds = Math.floor(remaining / 1000);

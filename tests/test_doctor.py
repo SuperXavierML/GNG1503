@@ -167,10 +167,10 @@ class DoctorWorkflowTests(unittest.TestCase):
             ).fetchone()
 
         self.assertEqual(profile["profile_status"], "ready")
-        self.assertEqual(profile["initial_delay_seconds"], 24 * 60 * 60)
+        self.assertEqual(profile["initial_delay_seconds"], 8 * 60 * 60)
         self.assertEqual(profile["systolic_threshold"], 125)
         self.assertEqual(profile["diastolic_threshold"], 75)
-        self.assertEqual(no_risk_delay, 24 * 60 * 60)
+        self.assertEqual(no_risk_delay, 8 * 60 * 60)
         self.assertEqual(answer["answer_value"], '"answer"')
 
     def test_risk_assessment_rejects_thresholds_outside_specified_extremes(self):
@@ -274,7 +274,7 @@ class DoctorWorkflowTests(unittest.TestCase):
         self.assertNotIn(b'class="role-card p-3 h-100"', response.data)
         self.assertIn(b"30 days", response.data)
         self.assertNotIn(b"1 month", response.data)
-        self.assertNotIn(b"6 months", response.data)
+        self.assertIn(b"6 months", response.data)
 
         with self.app.app_context():
             database = get_db()
@@ -502,7 +502,7 @@ class DoctorWorkflowTests(unittest.TestCase):
         self.assertEqual(profile["profile_status"], "ready")
         self.assertEqual(profile["systolic_threshold"], 150)
         self.assertEqual(profile["diastolic_threshold"], 95)
-        self.assertEqual(profile["initial_delay_seconds"], 24 * 60 * 60)
+        self.assertEqual(profile["initial_delay_seconds"], 8 * 60 * 60)
         self.assertEqual(answer_count, 14)
         self.assertIn(b"Generate one-time access code", response.data)
         self.assertEqual(

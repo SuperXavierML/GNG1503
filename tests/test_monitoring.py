@@ -1,6 +1,6 @@
 import unittest
 
-from app.services.monitoring import classify_grade
+from app.services.monitoring import classify_grade, has_invalid_vital_relationship
 
 
 class MonitoringTests(unittest.TestCase):
@@ -23,6 +23,10 @@ class MonitoringTests(unittest.TestCase):
         self.assertEqual(classify_grade(120, 80, self.patient, 5), 0)
         self.assertEqual(classify_grade(120, 80, self.patient, 8), 0)
         self.assertEqual(classify_grade(120, 80, self.patient, 9), 1)
+
+    def test_diastolic_limit_allows_170_and_rejects_above_170(self):
+        self.assertFalse(has_invalid_vital_relationship(180, 170))
+        self.assertTrue(has_invalid_vital_relationship(180, 171))
 
 
 if __name__ == "__main__":

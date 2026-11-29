@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +9,22 @@ from app.database import get_db, initialize_database
 
 
 class DatabaseSchemaTests(unittest.TestCase):
+    def test_version_five_migration_preserves_account(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            database_path = str(Path(temp_dir) / "legacy.sqlite3")
+            with closing(sqlite3.connect(database_path)) as connection:
+                connection.executescript("""
+                    CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL);
+                    INSERT INTO users (email) VALUES ('original@example.test');
+                    PRAGMA user_version = 5;
+                """)
+            app = create_app({"TESTING": True, "DATABASE": database_path})
+            initialize_database(app)
+            initialize_database(app)
+            with closing(sqlite3.connect(database_path)) as connection:
+                self.assertEqual(connection.execute("SELECT email, notification_email FROM users").fetchone(), ("original@example.test", None))
+                self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 8)
+
     def test_initialization_is_repeatable_and_records_schema_version(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             app = create_app(
@@ -42,7 +59,7 @@ class DatabaseSchemaTests(unittest.TestCase):
             finally:
                 connection.close()
 
-            self.assertEqual(version, 4)
+            self.assertEqual(version, 8)
             self.assertTrue(
                 {
                     "users",
@@ -98,7 +115,7 @@ class DatabaseSchemaTests(unittest.TestCase):
                     "SELECT email, theme_preference, display_name FROM users WHERE id = 1"
                 ).fetchone()
 
-            self.assertEqual(version, 4)
+            self.assertEqual(version, 8)
             self.assertEqual(
                 (user["email"], user["theme_preference"], user["display_name"]),
                 ("patient@example.test", "light", "patient"),
@@ -148,7 +165,7 @@ class DatabaseSchemaTests(unittest.TestCase):
                     """
                 ).fetchone()
 
-            self.assertEqual(version, 4)
+            self.assertEqual(version, 8)
             self.assertEqual(user["display_name"], "doctor")
             self.assertIsNotNone(message_table)
 
@@ -184,7 +201,7 @@ class DatabaseSchemaTests(unittest.TestCase):
                     "SELECT read_at FROM messages WHERE id = 1"
                 ).fetchone()
 
-            self.assertEqual(version, 4)
+            self.assertEqual(version, 8)
             self.assertEqual(message["read_at"], "2026-01-01T12:00:00Z")
 
     def test_flask_cli_initializes_database_schema(self):
