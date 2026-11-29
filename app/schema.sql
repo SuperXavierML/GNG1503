@@ -1,6 +1,7 @@
 CREATE TABLE users (
     id INTEGER PRIMARY KEY,
     email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    notification_email TEXT,
     display_name TEXT NOT NULL DEFAULT '',
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('doctor', 'patient')),
@@ -8,6 +9,14 @@ CREATE TABLE users (
         CHECK (preferred_language IN ('en', 'fr')),
     theme_preference TEXT NOT NULL DEFAULT 'light'
         CHECK (theme_preference IN ('light', 'dark')),
+    patient_due_alert_enabled INTEGER NOT NULL DEFAULT 1
+        CHECK (patient_due_alert_enabled IN (0, 1)),
+    doctor_alert_email_enabled INTEGER NOT NULL DEFAULT 1
+        CHECK (doctor_alert_email_enabled IN (0, 1)),
+    doctor_inactivity_email_enabled INTEGER NOT NULL DEFAULT 1
+        CHECK (doctor_inactivity_email_enabled IN (0, 1)),
+    hide_analysis_tables INTEGER NOT NULL DEFAULT 0
+        CHECK (hide_analysis_tables IN (0, 1)),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -21,8 +30,10 @@ CREATE TABLE patient_profiles (
     risk_score REAL,
     systolic_threshold INTEGER,
     diastolic_threshold INTEGER,
-    initial_delay_seconds INTEGER NOT NULL DEFAULT 86400
+    initial_delay_seconds INTEGER NOT NULL DEFAULT 28800
         CHECK (initial_delay_seconds > 0),
+    inactivity_email_at TEXT,
+    measurement_due_email_at TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CHECK (
@@ -74,6 +85,8 @@ CREATE TABLE measurements (
     status TEXT NOT NULL DEFAULT 'recorded'
         CHECK (status IN ('pending_confirmation', 'recorded', 'discarded')),
     next_delay_seconds INTEGER CHECK (next_delay_seconds > 0),
+    confirmation_count INTEGER NOT NULL DEFAULT 0,
+    confirmation_grade INTEGER CHECK (confirmation_grade BETWEEN 0 AND 3),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 

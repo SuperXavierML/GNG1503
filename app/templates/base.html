@@ -15,6 +15,14 @@
           <a class="navbar-brand fw-semibold" href="{{ url_for('main.home') }}">{{ t('app_name') }}</a>
           <span class="navbar-text">{{ t('monitoring') }}</span>
           <div class="navbar-nav ms-auto flex-row flex-wrap gap-3 align-items-center">
+            {% if session.get('user_role') == 'patient' %}
+              {% set back_url = url_for('patient.dashboard') %}
+            {% elif session.get('user_role') == 'doctor' %}
+              {% set back_url = url_for('doctor.dashboard') %}
+            {% else %}
+              {% set back_url = url_for('main.home') %}
+            {% endif %}
+            <a class="btn btn-outline-primary btn-sm" href="{{ back_url }}" id="back-button" onclick="if (window.history.length > 1) { event.preventDefault(); window.history.back(); }">{{ t('back') }}</a>
             {% if request.endpoint == 'main.home' and not session.get('user_id') %}
               <form class="public-language-form" action="{{ url_for('main.home') }}" method="get">
                 <label class="visually-hidden" for="public-language">{{ t('choose_language') }}</label>

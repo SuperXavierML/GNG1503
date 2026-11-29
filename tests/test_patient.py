@@ -186,7 +186,7 @@ class PatientWorkflowTests(unittest.TestCase):
         self.assertEqual(readings, 3)
         self.assertEqual(symptoms, 16)
         self.assertEqual(finalized["status"], "recorded")
-        self.assertEqual(finalized["next_delay_seconds"], 12 * 60 * 60)
+        self.assertEqual(finalized["next_delay_seconds"], 4 * 60 * 60)
         expected_due = (
             datetime.strptime(confirmation_time, "%Y-%m-%dT%H:%M:%SZ")
             + timedelta(seconds=finalized["next_delay_seconds"])
@@ -263,6 +263,17 @@ class PatientWorkflowTests(unittest.TestCase):
             session["display_name"] = "Patient One"
             session["language"] = "en"
             session["theme"] = "light"
+        confirmation = self.client.post(
+            f"/patient/measurements/{alert['measurement_id']}/confirm",
+            data={
+                "csrf_token": self.csrf_token(),
+                "systolic": "185",
+                "diastolic": "110",
+                "pulse": "74",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(confirmation.status_code, 200)
         confirmation = self.client.post(
             f"/patient/measurements/{alert['measurement_id']}/confirm",
             data={
@@ -407,6 +418,42 @@ class PatientWorkflowTests(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(count, 0)
 
+    def test_invalid_confirmation_value_is_visible_inside_confirmation_panel(self):
+        _, _, _ = self.link_patient()
+        self.client.get("/patient/measurements/new")
+        self.client.post(
+            "/patient/measurements/new",
+            data={
+                "csrf_token": self.csrf_token(),
+                **self.measurement_form(120, 80),
+            },
+        )
+        self.client.get("/patient/measurements/new")
+        pending_response = self.client.post(
+            "/patient/measurements/new",
+            data={
+                "csrf_token": self.csrf_token(),
+                **self.measurement_form(145, 95),
+            },
+        )
+        self.client.get(pending_response.headers["Location"])
+        response = self.client.post(
+            pending_response.headers["Location"],
+            data={
+                "csrf_token": self.csrf_token(),
+                "systolic": "180",
+                "diastolic": "171",
+                "pulse": "72",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"diastolic must not exceed 170", response.data)
+        self.assertGreater(
+            response.data.index(b"diastolic must not exceed 170"),
+            response.data.index(b'id="confirmation-title"'),
+        )
+
     def test_missing_symptom_answer_is_not_defaulted_to_zero(self):
         self.link_patient()
         self.client.get("/patient/measurements/new")
@@ -472,6 +519,16 @@ class PatientWorkflowTests(unittest.TestCase):
             },
             follow_redirects=True,
         )
+        self.client.post(
+            f"/patient/measurements/{pending_id}/confirm",
+            data={
+                "csrf_token": self.csrf_token(),
+                "systolic": "120",
+                "diastolic": "80",
+                "pulse": "72",
+            },
+            follow_redirects=True,
+        )
 
         for _ in range(2):
             self.client.get("/patient/measurements/new")
@@ -492,7 +549,7 @@ class PatientWorkflowTests(unittest.TestCase):
                 """,
                 (patient_id,),
             ).fetchone()["next_delay_seconds"]
-        self.assertEqual(normal_delay, 24 * 60 * 60)
+            self.assertEqual(normal_delay, 8 * 60 * 60)
 
         self.client.get("/patient/measurements/new")
         grade_three = self.client.post(

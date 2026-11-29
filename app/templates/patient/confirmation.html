@@ -6,6 +6,14 @@
 <section class="confirmation-modal-backdrop">
   <div class="form-panel confirmation-dialog" role="dialog" aria-modal="true" aria-labelledby="confirmation-title">
     <h1 class="h2" id="confirmation-title">{{ t('confirm_measurement') }}</h1>
+    {% if confirmation_error %}
+      <p class="alert alert-danger" role="alert" aria-live="assertive">{{ t(confirmation_error) }}</p>
+    {% endif %}
+    {% for category, message in get_flashed_messages(with_categories=true) %}
+      {% if category == 'error' %}
+        <p class="alert alert-danger" role="alert" aria-live="assertive">{{ t(message) }}</p>
+      {% endif %}
+    {% endfor %}
     <p class="alert alert-warning" role="alert" aria-live="assertive">{{ t('confirmation_instructions') }}</p>
     <form method="post">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

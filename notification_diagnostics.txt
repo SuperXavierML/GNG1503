@@ -1,0 +1,127 @@
+Notification workflow investigation
+===================================
+
+Investigation date: 2026-11-29
+
+Root cause / findings
+---------------------
+
+1. The patient route is wired correctly.
+   POST /patient/measurements/new parses the submitted vitals and symptoms,
+   calls record_measurement(), stores the measurement and alert, and then
+   calls send_doctor_alert_email() whenever the calculated grade is greater
+   than zero. The call is made after the database transaction writes the
+   measurement. A grade-3 reading may be pending confirmation, but it still
+   dispatches the initial doctor alert.
+
+2. The five-minute event now sends a patient email and keeps the website
+   message. patient_dashboard.js still calculates the countdown and shows the
+   in-page banner. The server scheduler independently checks the same deadline
+   and sends one email to the patient's notification_email, falling back to the
+   account email. The browser Notification API is no longer used.
+
+3. The 48-hour event is independent.
+   The scheduler checks only linked patient profiles, uses the most recent
+   recorded measurement or the profile creation time, and sends after more
+   than 48 hours. Measurement recording clears inactivity_email_at, so a new
+   measurement starts a new inactivity period. The five-minute patient email
+   and the 48-hour doctor email remain independent.
+
+4. The scheduler is separate from measurement alerts.
+   It starts once when create_app() runs in a non-testing process, runs as a
+   daemon thread, performs a cycle immediately, then waits 60 seconds. A
+   cycle exception is logged and the loop continues on the next cycle. The
+   scheduler handles both inactivity emails and patient due-time emails; the
+   measurement alert email remains tied to final confirmation.
+
+5. Recipient and preference rules.
+   Doctor alerts select COALESCE(notification_email, email) for the doctor
+   linked to the patient profile. doctor_alert_email_enabled must be true.
+   Inactivity alerts use the same recipient fallback but require
+   doctor_inactivity_email_enabled. Current live database inspection showed
+   both preferences enabled for the configured doctor accounts. Diagnostic
+   logs expose only recipient/sender domains and a hashed patient reference.
+
+6. Duplicate prevention differs by notification type.
+   Inactivity emails have inactivity_email_at and a stable Resend
+   idempotency key; failed sends remain retryable. Measurement alert emails
+   are now deferred until confirmation finalizes the measurement. A
+   qualifying initial reading creates the alert record but does not email the
+   doctor. The final confirmation sends one email. There is no persisted
+   outbox or measurement-email-sent flag, so a failed final-confirmation
+   email is not automatically retried like the 48-hour email.
+
+7. Configuration import-order issue.
+   app.config.Config reads environment variables when app.config is imported.
+   run.py correctly calls load_dotenv() before importing create_app(). Scripts
+   that import app before loading .env will appear unconfigured. The live
+   reproduction used the same load-before-import order as run.py and found
+   the Resend key configured.
+
+Live route verification
+-----------------------
+
+An isolated Flask test database was created with a synthetic linked patient
+and the configured doctor recipient. The real Flask route was exercised:
+
+  GET /link
+  POST /link
+  GET /patient/measurements/new
+  POST /patient/measurements/new with 180/110 and zero symptoms
+
+Observed results:
+
+  - patient link response: 302
+  - measurement response: 302 to the confirmation page
+  - stored measurement grade: 3
+  - stored measurement status: pending_confirmation
+  - stored alert reason: measurement_alert
+  - doctor recipient resolved to the configured Gmail domain
+  - Resend accepted the real route-generated request and returned a provider ID
+    before the confirmation-only change; focused tests now verify zero
+    requests for the initial reading and one request after final confirmation
+
+The test intentionally does not record or print the email address, patient
+name, API key, message body, or provider ID. Resend acceptance proves that
+the request reached Resend and was accepted; it does not prove Gmail placed
+the message in Inbox. Gmail spam/quarantine, filtering, or recipient-side
+delivery must be checked in the authorized mailbox and in the Resend email
+event details.
+
+Modifications made
+------------------
+
+  - Added redacted stage logging to the patient measurement route.
+  - Added redacted stage logging around measurement persistence, alert
+    dispatch, recipient lookup, preference filtering, and confirmation
+    dispatch.
+  - Added Resend request-preparation, acceptance, retry, HTTP failure, network
+    failure, and unexpected-exception diagnostics without logging API keys or
+    email addresses.
+  - Added scheduler start, cycle, candidate, deadline, duplicate, send,
+    retry, exception, and stop diagnostics.
+  - Added browser-console diagnostics for timer initialization, the five-minute
+    website message, and deadline reached. These contain no patient data.
+  - No medical classification or deadline duration was changed; the website
+    reminder message remains in place while browser notifications were
+    replaced by patient email reminders.
+
+Validation
+----------
+
+  - tests.test_notifications: passed
+  - tests.test_patient: passed
+  - Live route-level Resend request: accepted by Resend
+
+Operational interpretation
+--------------------------
+
+If the new logs show "Doctor alert ... result=accepted" and
+"Email ... result=accepted", the application and Resend submission path are
+working. If the email is absent from Gmail, inspect the recipient's Spam,
+Promotions, quarantine, and filters, then inspect the accepted message's
+delivery event in Resend. If the logs stop before recipient_lookup, the route
+did not calculate a grade greater than zero or did not complete measurement
+processing. If they show preference skipped, enable the doctor's alert-email
+preference. If they show a Resend HTTP failure, use the logged HTTP status and
+safe response reason to diagnose the provider rejection.

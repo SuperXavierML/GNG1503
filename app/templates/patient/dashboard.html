@@ -33,7 +33,7 @@
       <article class="role-card p-4 h-100">
         <h2 class="h5">{{ t('threshold') }}</h2>
         <p class="mb-1">{{ patient['systolic_threshold'] }} / {{ patient['diastolic_threshold'] }} mmHg</p>
-        <p class="text-muted mb-0">{{ t('initial_delay') }}: 24 {{ t('hours') }}</p>
+        <p class="text-muted mb-0">{{ t('initial_delay') }}: 8 {{ t('hours') }}</p>
       </article>
     </div>
     <div class="col-md-6">
@@ -43,7 +43,8 @@
           <p class="alert alert-warning mb-0">{{ t('confirmation_needed') }}</p>
           <a class="btn btn-primary mt-3" href="{{ url_for('patient.confirm_measurement', measurement_id=latest['id']) }}">{{ t('confirm_measurement') }}</a>
         {% else %}
-          <p class="mb-1"><span id="measurement-countdown" data-due-at="{{ next_due_at }}" data-due-label="{{ t('measurement_due') }}" data-days-label="{{ t('days') }}">{{ t('countdown_loading') }}</span></p>
+          <p class="mb-1"><span id="measurement-countdown" data-due-at="{{ next_due_at }}" data-due-label="{{ t('measurement_due') }}" data-days-label="{{ t('days') }}" data-alert-enabled="{{ '1' if due_alert_enabled else '0' }}" data-alert-label="{{ t('measurement_due_in_five_minutes') }}">{{ t('countdown_loading') }}</span></p>
+          <p id="due-alert-banner" class="alert alert-warning d-none mb-2" role="alert"></p>
           <a class="btn btn-primary mt-2" href="{{ url_for('patient.new_measurement') }}">{{ t('record_measurement') }}</a>
         {% endif %}
       </article>

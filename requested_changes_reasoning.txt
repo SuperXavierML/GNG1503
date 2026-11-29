@@ -79,3 +79,56 @@ chart series uses green, while abnormal points keep their red triangle
 markers. The bottom navigation remains available to both roles, including
 Messages, and uses horizontal scrolling on narrow screens instead of forcing
 all tabs into cramped equal-width columns.
+
+Application change requests follow-up
+-------------------------------------
+The SQLite schema now has an explicit migration for notification preferences
+and patient analysis visibility. Existing databases receive columns without
+recreating tables or changing their existing theme, display name, language,
+message, profile, or measurement records. Doctor and patient settings store
+boolean preferences in the users table. The patient setting that hides analysis
+tables also leaves charts and the all-time measurement log available.
+
+Doctor abnormal alerts and 48-hour inactivity notices use the existing
+SQLite records plus Resend's HTTPS email API. Resend credentials are supplied
+through RESEND_API_KEY and RESEND_FROM_EMAIL environment variables, so no
+email key or sender address is committed to the source. Email delivery failures
+are logged and do not roll back or prevent the underlying measurement or alert
+workflow. A daemon scheduler checks inactivity once at startup and every thirty
+minutes. A patient profile stores inactivity_email_at after the first successful
+48-hour notice, and a new recorded measurement clears that marker so the next
+inactivity period can produce one notice.
+
+The patient countdown continues to use the existing UTC due-time calculation.
+The existing dashboard script now shows an in-app warning during the final five
+minutes and exposes an explicit browser-notification button. Browser
+notifications are sent only after the browser grants permission and only while
+the patient preference is enabled. Desktop layout and navigation structure
+remain unchanged; on phones, the bottom navigation remains full-width while its
+options are centered in the available bar.
+
+Reading validation was kept in the monitoring service rather than in templates
+so every measurement route applies the same rule. Initial and confirmation
+readings now require confirmation when systolic is lower than diastolic or
+when systolic reaches 210 mmHg or diastolic reaches 150 mmHg. Invalid vital
+relationships remain pending and are explained to the patient. Confirmation
+logic now retains a pending measurement until a confirmation agrees with the
+initial grade or with the previous confirmation grade. Invalid confirmations
+do not replace the prior agreement grade, and the measurement is finalized
+only after two readings agree. Each latest confirmation replaces the stored
+confirmation reading, while the initial and symptom records remain intact.
+The current implementation has no confirmation-attempt limit.
+
+Doctor and patient analysis services already shared the same measurement,
+statistics, comparison, and history definitions. The timeframe dictionary now
+adds 2-, 3-, and 6-month ranges while retaining 7-, 14-, and 30-day ranges.
+The doctor selector and patient selector expose those same options. The
+patient analysis template conditionally hides only statistics and comparison
+tables; charts and measurement history remain visible.
+
+The exact English and French alcoholic-drinks question is stored in
+translations.py, and settings, due alerts, invalid-reading guidance, and new
+notification controls have English and French strings. Focused tests cover
+invalid initial and confirmation values, notification and analysis preferences,
+two-confirmation grade agreement, existing normal-delay behavior, and
+abnormal-alert updates.

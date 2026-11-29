@@ -262,6 +262,8 @@ def settings():
         language = request.form.get("language")
         theme = request.form.get("theme")
         display_name = request.form.get("display_name")
+        alert_email_enabled = 1 if request.form.get("doctor_alert_email_enabled") == "1" else 0
+        inactivity_email_enabled = 1 if request.form.get("doctor_inactivity_email_enabled") == "1" else 0
         if theme is None:
             theme = get_db().execute(
                 "SELECT theme_preference FROM users WHERE id = ? AND role = 'doctor'",
@@ -276,24 +278,42 @@ def settings():
             display_name = display_name.strip()
             if not display_name or len(display_name) > 100:
                 abort(400)
+        notification_email = request.form.get("notification_email")
+        if notification_email is not None:
+            notification_email = notification_email.strip()
+            if notification_email and (
+                len(notification_email) > 254
+                or notification_email.count("@") != 1
+                or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in notification_email)
+                or not all(notification_email.split("@"))
+            ):
+                flash("email_required")
+                return redirect(url_for("doctor.settings"))
         database = get_db()
         if display_name is None:
             database.execute(
                 """
                 UPDATE users
-                SET preferred_language = ?, theme_preference = ?
+                SET preferred_language = ?, theme_preference = ?,
+                    doctor_alert_email_enabled = ?, doctor_inactivity_email_enabled = ?
                 WHERE id = ? AND role = 'doctor'
                 """,
-                (language, theme, session["user_id"]),
+                (language, theme, alert_email_enabled, inactivity_email_enabled, session["user_id"]),
             )
         else:
             database.execute(
                 """
                 UPDATE users
-                SET preferred_language = ?, theme_preference = ?, display_name = ?
+                SET preferred_language = ?, theme_preference = ?, display_name = ?,
+                    doctor_alert_email_enabled = ?, doctor_inactivity_email_enabled = ?
                 WHERE id = ? AND role = 'doctor'
                 """,
-                (language, theme, display_name, session["user_id"]),
+                (language, theme, display_name, alert_email_enabled, inactivity_email_enabled, session["user_id"]),
+            )
+        if notification_email is not None:
+            database.execute(
+                "UPDATE users SET notification_email = ? WHERE id = ? AND role = ?",
+                (notification_email or None, session["user_id"], "doctor"),
             )
         database.commit()
         session["language"] = language
@@ -307,7 +327,8 @@ def settings():
         "doctor/settings.html",
         preferences=get_db().execute(
             """
-            SELECT preferred_language, theme_preference,
+            SELECT preferred_language, theme_preference, email, notification_email,
+                   doctor_alert_email_enabled, doctor_inactivity_email_enabled,
                    COALESCE(NULLIF(display_name, ''), substr(email, 1, instr(email, '@') - 1))
                        AS display_name
             FROM users WHERE id = ? AND role = 'doctor'
