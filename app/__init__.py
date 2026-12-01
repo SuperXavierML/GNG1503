@@ -28,7 +28,13 @@ def create_app(test_config=None):
         app.config.update(test_config)
 
     if not app.config["SECRET_KEY"]:
-        app.config["SECRET_KEY"] = secrets.token_hex(32)
+        if app.config["TESTING"]:
+            app.config["SECRET_KEY"] = secrets.token_hex(32)
+        else:
+            raise RuntimeError(
+                "SECRET_KEY is not configured. Set a stable SECRET_KEY in "
+                "the deployment environment before starting the application."
+            )
 
     if app.config["DATABASE"] is None:
         app.config["DATABASE"] = str(
