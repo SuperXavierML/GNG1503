@@ -39,7 +39,7 @@
   <label class="form-label" for="pregnant">{{ t('risk_pregnant') }}</label>
   <select class="form-select" id="pregnant" name="pregnant" required>
     <option value="">{{ t('select_answer') }}</option>
-    {% for value, label in [('yes', 'yes'), ('no', 'no'), ('not_applicable', 'not_applicable')] %}
+    {% for value, label in [('yes', 'yes'), ('no', 'no')] %}
       <option value="{{ value }}" {{ 'selected' if form_values.get('pregnant') == value else '' }}>{{ t(label) }}</option>
     {% endfor %}
   </select>

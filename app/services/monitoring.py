@@ -129,18 +129,21 @@ def _update_measurement_alert(
         (measurement_id,),
     ).fetchone()
     if existing is not None:
-        database.execute(
-            """
-            UPDATE alerts
-            SET grade = ?, reason = ?, acknowledged_at = NULL
-            WHERE id = ?
-            """,
-            (
-                max(existing["grade"], grade),
-                "measurement_alert_confirmed",
-                existing["id"],
-            ),
-        )
+        if confirmed and grade == 0:
+            database.execute("DELETE FROM alerts WHERE id = ?", (existing["id"],))
+        else:
+            database.execute(
+                """
+                UPDATE alerts
+                SET grade = ?, reason = ?, acknowledged_at = NULL
+                WHERE id = ?
+                """,
+                (
+                    grade,
+                    "measurement_alert_confirmed" if confirmed else "measurement_alert",
+                    existing["id"],
+                ),
+            )
     elif grade > 0:
         database.execute(
             """
@@ -380,10 +383,7 @@ def record_confirmation(
                 """,
                 (patient["id"],),
             )
-            should_notify = grade > 0 or database.execute(
-                "SELECT 1 FROM alerts WHERE measurement_id = ?",
-                (measurement_id,),
-            ).fetchone() is not None
+            should_notify = grade > 0
     if should_finalize and should_notify:
         current_app.logger.info(
             "Measurement stage=confirmation_alert_dispatch patient_ref=%s "

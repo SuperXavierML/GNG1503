@@ -215,14 +215,18 @@ class NotificationTests(unittest.TestCase):
         process_inactivity_emails(self.app)
         self.http.assert_not_called()
 
-    def test_alert_confirmation_to_normal_sends_only_after_final_confirmation(self):
+    def test_alert_confirmation_to_normal_does_not_send_alert(self):
         result = record_measurement(self.db, self.patient, 160, 100, 72, dict.fromkeys(SYMPTOM_KEYS, 0))
         self.assertEqual(self.http.call_count, 0)
         record_confirmation(self.db, self.patient, result["id"], 120, 80, 72)
         self.assertEqual(self.http.call_count, 0)
         record_confirmation(self.db, self.patient, result["id"], 120, 80, 72)
-        self.assertEqual(self.http.call_count, 1)
-        self.assertIn("grade 0", json.loads(self.http.call_args.args[0].data)["text"])
+        self.assertEqual(self.http.call_count, 0)
+        self.assertIsNone(
+            self.db.execute(
+                "SELECT 1 FROM alerts WHERE measurement_id = ?", (result["id"],)
+            ).fetchone()
+        )
 
     def test_grade_three_measurement_emails_doctor_after_confirmation(self):
         result = record_measurement(

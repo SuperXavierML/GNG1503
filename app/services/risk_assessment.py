@@ -51,7 +51,7 @@ def parse_risk_answers(form):
         answers[key] = value == "yes"
 
     pregnant = form.get("pregnant")
-    if pregnant not in ("yes", "no", "not_applicable"):
+    if pregnant not in ("yes", "no"):
         raise ValueError("Pregnancy status must be answered.")
     answers["pregnant"] = pregnant
 
