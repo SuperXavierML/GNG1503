@@ -70,7 +70,7 @@
           pointRadius: readings.map((row) =>
             row.abnormal_systolic ? 8 : 3,
           ),
-          tension: 0.2,
+          tension: 0,
         },
         {
           label: history.labels_text.diastolic,
@@ -88,14 +88,13 @@
           pointRadius: readings.map((row) =>
             row.abnormal_diastolic ? 8 : 3,
           ),
-          tension: 0.2,
+          tension: 0,
         },
         {
           label: history.labels_text.pulse_pressure,
           data: readings.map((row) => row.pulse_pressure),
           borderColor: "#657084",
-          yAxisID: "y1",
-          tension: 0.2,
+          tension: 0,
         },
         {
           label: `${history.labels_text.threshold} (${history.labels_text.systolic})`,
@@ -118,11 +117,6 @@
       scales: {
         x: dateAxis,
         y: { beginAtZero: false },
-        y1: {
-          position: "right",
-          beginAtZero: true,
-          grid: { drawOnChartArea: false },
-        },
       },
     },
   });
@@ -136,7 +130,7 @@
         data: symptom.data,
         borderColor: `hsl(${(index * 43) % 360} 55% 40%)`,
         spanGaps: false,
-        tension: 0.2,
+        tension: 0,
       })),
     },
     options: lineOptions,
@@ -163,7 +157,7 @@
           label: history.labels_text.pulse,
           data: readings.map((row) => row.pulse),
           borderColor: "#2854dd",
-          tension: 0.2,
+          tension: 0,
         },
       ],
     },
@@ -182,20 +176,20 @@
             label: history.labels_text.systolic,
             data: comparison.map((reading) => reading.systolic),
             borderColor: "#2854dd",
-            tension: 0.2,
+            tension: 0,
           },
           {
             label: history.labels_text.diastolic,
             data: comparison.map((reading) => reading.diastolic),
             borderColor: "#2e8b57",
-            tension: 0.2,
+            tension: 0,
           },
           {
             label: history.labels_text.pulse,
             data: comparison.map((reading) => reading.pulse),
             borderColor: "#946116",
             yAxisID: "y1",
-            tension: 0.2,
+            tension: 0,
           },
         ],
       },

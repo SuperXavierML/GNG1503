@@ -538,9 +538,11 @@ body[data-theme="dark"] .public-language-form .form-select {
 
   .bottom-navigation-link {
     flex: 0 0 auto;
-    min-width: 4rem;
-    padding-right: 0.65rem;
-    padding-left: 0.65rem;
+    min-width: 5rem;
+    min-height: 3.25rem;
+    padding-right: 0.85rem;
+    padding-left: 0.85rem;
     white-space: nowrap;
+    font-size: 0.9rem;
   }
 }
